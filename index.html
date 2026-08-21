@@ -388,6 +388,12 @@ footer{margin-top:26px;text-align:center;font-size:12px;color:var(--ivory-dim);o
 }
 .bbet{position:relative;width:34px;height:34px}
 .bbet:empty{display:none}
+/* three or four split hands: smaller cards so the seat stays inside its patch of felt */
+.seat.you .scards:has(.bhand:nth-child(3)) .card{width:44px;height:62px}
+.seat.you .scards:has(.bhand:nth-child(3)) .card .pip{font-size:22px}
+.seat.you .scards:has(.bhand:nth-child(3)) .card .idx{font-size:12px;top:3px;left:4px}
+.seat.you .scards:has(.bhand:nth-child(3)) .bcards .card{margin-left:-26px}
+.seat.you .scards:has(.bhand:nth-child(3)) .bcards .card:first-child{margin-left:0}
 .chip.mini{
   position:absolute;left:50%;transform:translateX(-50%);
   width:26px;height:26px;border-width:2px;font-size:9px;
@@ -2680,7 +2686,7 @@ function pLegal(h){
   const pair = two && val(h.cards[0].r)===val(h.cards[1].r);
   return {
     canDouble: two && !h.splitAces && bankroll>=h.bet,
-    canSplit:  pair && !h.splitAces && sim.pHands.length<2 && bankroll>=h.bet,
+    canSplit:  pair && !h.splitAces && sim.pHands.length<4 && bankroll>=h.bet,
     canSurrender: S.surrender && two && sim.pHands.length===1 && !h.fromSplit
   };
 }
@@ -2827,7 +2833,9 @@ async function simAct(a){
     const nh2 = {cards:[c2], bet:h.bet, fromSplit:true, splitAces:aces, surrendered:false, doubled:false,
                  ...mkHandZone(youSeat().querySelector('.scards'), h.bet)};
     if(c2.el) nh2.cz.appendChild(c2.el);  /* the split card gets its own hand, its bet stacked beneath */
-    sim.pHands.push(nh2);
+    h.hz.parentNode.insertBefore(nh2.hz, h.hz.nextSibling);  /* new hand sits beside its parent, played next */
+    sim.pHands.splice(sim.pActive+1, 0, nh2);
+    if(aces) $('#simPip').textContent = 'Split aces get one card each — house rules.';
     await dealTo(h.cz, h.cards, {faceUp:true});
     if(aces || handTotal(h.cards).total===21) h.done=true;
   }
