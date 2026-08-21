@@ -1619,7 +1619,9 @@ function updateDeckBest(){
   $('#deckBest').innerHTML = 'Best ' + (b!=null ? '<b>'+b+'s</b>' : '—');
 }
 function deckStart(nShow){
-  nShow = (typeof nShow==='number') ? nShow : 51;
+  /* during a deck campaign level, the Start button restarts at the level's own card count */
+  const campN = (typeof campLevel!=='undefined' && campLevel && campLevel.type==='deck') ? campLevel.cards : 51;
+  nShow = (typeof nShow==='number') ? nShow : campN;
   deckStop();
   const deck = newShoe(1);
   deckPartial = nShow < 51;
@@ -3453,7 +3455,7 @@ function renderTracker(){
   switch(lv.type){
     case 'play': prog = cs.hands+' / '+lv.n+' hands'+(lv.needDouble?` · double ${cs.d?'✓':'—'} · split ${cs.s?'✓':'—'}`:''); break;
     case 'drill': prog = cs.ok+' right of '+cs.n+' · need '+lv.need+' of '+lv.n; break;
-    case 'deck': prog = lv.maxSecs ? 'correct, under '+lv.maxSecs+'s' : 'accuracy only'; break;
+    case 'deck': prog = lv.cards+' cards · '+(lv.maxSecs ? 'correct under '+lv.maxSecs+'s' : 'accuracy only'); break;
     case 'flash': prog = 'clean checks '+cs.checksOk+' / '+lv.checksNeed+(lv.finish?' · finish the shoe':''); break;
     case 'tc': prog = cs.ok+' / '+cs.n+' · need '+lv.need+' of '+lv.n; break;
     case 'tcstreak': prog = 'streak '+cs.streak+' / '+lv.need; break;
