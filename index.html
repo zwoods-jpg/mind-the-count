@@ -380,6 +380,31 @@ td.aR{background:#5C5470;color:#F0EDF7}
 .seg button{background:transparent;border:none;color:var(--ivory-dim);padding:7px 12px;font-size:13px;font-weight:600}
 .seg button.on{background:var(--gold);color:var(--ink)}
 .modal .close{margin-top:18px;width:100%}
+
+/* ---------- chapter briefings ---------- */
+.modal.briefmodal{width:min(660px,100%)}
+.briefkicker{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold)}
+.brieftitle{font-family:'Limelight',cursive;font-size:21px;color:var(--gold-hi);margin:2px 0 14px}
+.brief{max-height:min(62vh,560px);overflow:auto;padding-right:4px}
+.brief h4{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);
+  margin:20px 0 8px}
+.brief h4:first-child{margin-top:2px}
+.brief p{margin:0 0 12px;font-size:15px;line-height:1.65;color:var(--ivory)}
+.brief b{color:var(--gold-hi)}
+.brief ul,.brief ol{margin:0 0 13px;padding-left:20px}
+.brief li{margin-bottom:7px;font-size:15px;line-height:1.6;color:var(--ivory)}
+.brief .key{border:1px solid var(--gold);border-radius:11px;padding:14px 16px;margin:0 0 16px;
+  background:linear-gradient(180deg,rgba(212,175,55,.15),rgba(212,175,55,.03))}
+.brief .key p{margin:0;font-size:15.5px}
+.brief table{border-collapse:collapse;width:100%;margin:0 0 14px;font-size:14.5px}
+.brief td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);
+  vertical-align:top;color:var(--ivory)}
+.brief td b{color:var(--gold-hi);white-space:nowrap}
+.briefbtns{display:flex;gap:9px;margin-top:16px}
+.briefbtns .act{flex:1}
+.lvcard .briefread{font-size:12px;background:none;border:0;color:var(--gold);
+  text-decoration:underline;cursor:pointer;padding:2px 6px}
+h3 .briefread{float:right;font-weight:400}
 .dangerrow{display:flex;gap:10px;margin-top:14px}
 .dangerrow .act{flex:1;font-size:13px;min-width:0;padding:10px}
 footer{margin-top:26px;text-align:center;font-size:12px;color:var(--ivory-dim);opacity:.7}
@@ -501,6 +526,18 @@ footer{margin-top:26px;text-align:center;font-size:12px;color:var(--ivory-dim);o
   .chip.mini{width:22px;height:22px;font-size:8px}
 }
 </style>
+
+<div class="scrim" id="briefScrim">
+  <div class="modal briefmodal">
+    <div class="briefkicker" id="briefKick"></div>
+    <div class="brieftitle" id="briefTitle"></div>
+    <div class="brief" id="briefBody"></div>
+    <div class="briefbtns">
+      <button class="act primary" id="briefGo">Start the level</button>
+      <button class="act" id="briefClose">Close</button>
+    </div>
+  </div>
+</div>
 
 <!-- ============ INTRODUCTION ============ -->
 <div id="introPage">
@@ -1085,9 +1122,32 @@ const $$ = s => [...document.querySelectorAll(s)];
 
 /* ---------- settings / persistence ---------- */
 const DEFAULTS = { decks:6, h17:true, das:true, surrender:true, payout:1.5, coach:true, installAsked:false };
-let S = load('bj_settings_v1', {...DEFAULTS});
+/* Storage is not trusted to have the right SHAPE, only to parse. A save from
+   an older version - or a partial write - can parse cleanly and still be
+   missing whole sections, and the migration lines below dereference those
+   sections. Six of eight malformed saves used to throw here, and a throw at
+   load leaves a blank page with the player's data intact but unreachable.
+   Everything stored is kept; anything missing or of the wrong type is taken
+   from the expected shape. */
+function reconcile(stored, shape){
+  /* A number, string or boolean the player earned is kept whenever its type is
+     the one expected. Returning the shape here instead would zero every counter
+     in a save that is otherwise perfectly good. */
+  if(shape===null || typeof shape!=='object')
+    return typeof stored===typeof shape ? stored : shape;
+  if(Array.isArray(shape))
+    return Array.isArray(stored) ? stored : shape;
+  if(stored===null || typeof stored!=='object' || Array.isArray(stored)) return shape;
+  const out = {...shape};
+  for(const k of Object.keys(stored)){
+    out[k] = (k in shape) ? reconcile(stored[k], shape[k]) : stored[k];
+  }
+  return out;
+}
+let S = reconcile(load('bj_settings_v1', null), {...DEFAULTS});
 let bankroll = load('bj_bankroll_v1', 500);
-let stats = load('bj_stats_v1', freshStats());
+if(typeof bankroll!=='number' || !isFinite(bankroll)) bankroll = 500;
+let stats = reconcile(load('bj_stats_v1', null), freshStats());
 
 function freshStats(){
   return { drill:{ cats:{hard:[0,0], soft:[0,0], pair:[0,0], dev:[0,0]}, missed:{}, recent:[] },
@@ -1281,6 +1341,9 @@ if(!stats.count.countdown) stats.count.countdown = {best:null, runs:[0,0]};
 if(!stats.count.tc) stats.count.tc = [0,0];
 if(!stats.stages) stats.stages = {};
 if(!stats.campaign) stats.campaign = {done:{}};
+/* which chapter briefings have been shown; absent on every save written before
+   briefings existed, so it is created rather than assumed */
+if(!stats.briefed) stats.briefed = {};
 const saveAll = () => { if(typeof evalStages==='function') evalStages(); save('bj_settings_v1',S); save('bj_bankroll_v1',bankroll); save('bj_stats_v1',stats); };
 
 /* ---------- cards ---------- */
@@ -1360,7 +1423,11 @@ function book(cards, up, opts){
       case 6:
         if(up>=2+(S.das?0:1) && up<=6) return M('P', `Split the 6s into the dealer's bust card.`);
         return M('H', `A 12 vs ${upName} — no split; just hit the hard total.`);
-      case 5: return D('H', `5,5 is not a pair — it's a hard 10. Double the strong total.`);
+      /* A hard 10 is only a double against 2 through 9 — this used to double
+         into a ten and an ace as well, contradicting the hard-10 row below. */
+      case 5: return (up<=9)
+        ? D('H', `5,5 is not a pair — it's a hard 10, and 10 outguns the dealer's ${upName}. Double.`)
+        : M('H', `5,5 is a hard 10, and vs ${upName} that is too strong to double into — just hit.`);
       case 4:
         if(S.das && (up===5||up===6)) return M('P', `With double-after-split, 4,4 splits into the dealer's worst cards.`);
         return M('H', `4,4 plays as a hard 8 — just hit.`);
@@ -1427,9 +1494,20 @@ function fmtRules(){
   return `${S.decks} deck${S.decks>1?'s':''} · dealer ${S.h17?'hits':'stands'} soft 17 · ${S.das?'DAS':'no DAS'} · ` +
          `${S.surrender?'late surrender':'no surrender'} · BJ pays ${S.payout===1.5?'3:2':'6:5'}`;
 }
+/* The engine's answers move with the soft-17, DAS and surrender rules but not
+   with the deck count: book() never reads S.decks, and the Illustrious 18
+   indices are multi-deck numbers. At one or two decks a dozen or so cells of
+   real basic strategy differ, so the chart being taught is an approximation
+   there and the player is told so rather than left to assume otherwise. */
+function strategyNote(){
+  return isPitch()
+    ? ' · strategy shown is the multi-deck book (pitch-game cells differ slightly)'
+    : '';
+}
+function fmtRulesFull(){ return fmtRules() + strategyNote(); }
 
 function renderPlay(showHole){
-  $('#rulesNote').textContent = fmtRules();
+  $('#rulesNote').textContent = fmtRulesFull();
   $('#bankroll').textContent = bankroll;
   const dz = $('#dealerCards'); dz.innerHTML = '';
   dealer.forEach((c,i)=> dz.appendChild(cardEl(c, i===1 && !showHole)));
@@ -1956,7 +2034,7 @@ function chartCell(cards, up){
   return {txt: full.a, cls: 'a'+full.a};
 }
 function buildChart(){
-  $('#chartRulesNote').textContent = fmtRules();
+  $('#chartRulesNote').textContent = fmtRulesFull();
   const ups = [2,3,4,5,6,7,8,9,10,11];
   const upHdr = ups.map(u=>`<th>${u===11?'A':u}</th>`).join('');
   const mk = (title, rows) => `
@@ -1970,7 +2048,12 @@ function buildChart(){
   const hardRows = [];
   const comp = {8:[3,5],9:[4,5],10:[4,6],11:[5,6],12:[5,7],13:[5,8],14:[6,8],15:[7,8],16:[7,9],17:[8,9]};
   for(let t=8;t<=17;t++)
-    hardRows.push({label: t===8?'8 or less': t===17?'17+':String(t), cards: comp[t].map(v=>({r:rankOf(v)})) });
+    hardRows.push({label: t===8?'8 or less': String(t), cards: comp[t].map(v=>({r:rankOf(v)})) });
+  /* 17 used to be labelled "17+" and stand in for everything above it, but on a
+     hit-soft-17 game the book surrenders hard 17 against an ace - so the one row
+     a player consults for a hard 20 told them to give it up. 18-21 gets its own
+     row, built from three cards so no surrender or split rule can apply to it. */
+  hardRows.push({label:'18–21', cards:[{r:'6'},{r:'6'},{r:'6'}]});
 
   const softRows = [];
   for(let k=2;k<=9;k++) softRows.push({label:`A , ${k}`, cards:[{r:'A'},{r:String(k)}]});
@@ -1984,7 +2067,7 @@ function buildChart(){
     ['Insurance / even money','+3','Take at +3 or better — never below'],
     ['16 vs 10','0','Stand at 0 or higher'+(S.surrender?' (first two cards: surrender)':'')],
     ['15 vs 10', S.surrender?'0':'+4', S.surrender?'Surrender at 0 or higher; below 0, just hit':'Stand at +4 or higher'],
-    ['16 vs 9','+5','Stand at +5 or higher'],
+    ['16 vs 9','+5','Stand at +5 or higher'+(S.surrender?' (first two cards: surrender)':'')],
     ['10,10 vs 5','+5','Split at +5 or higher'],
     ['10,10 vs 6','+4','Split at +4 or higher'],
     ['10 vs 10','+4','Double at +4 or higher'],
@@ -1994,7 +2077,7 @@ function buildChart(){
     ['9 vs 2','+1','Double at +1 or higher'],
     ['10 vs A','+4','Double at +4 or higher'],
     ['9 vs 7','+3','Double at +3 or higher'],
-    ['13 vs 2','−1','Hit below −1'],
+    ['13 vs 2','−1','Hit at −1 or lower'],
     ['12 vs 4','0','Hit below 0'],
     ['12 vs 5','−2','Hit at −2 or lower'],
     ['12 vs 6','−1','Hit at −1 or lower'],
@@ -2002,7 +2085,9 @@ function buildChart(){
     ...(S.surrender ? [
       ['15 vs 9','+2','Surrender at +2 or higher'],
       ['14 vs 10','+3','Surrender at +3 or higher'],
-      ['15 vs A', S.h17?'+1':'+2','Surrender at the index or higher'],
+      ['15 vs A', S.h17?'always':'+2',
+       S.h17 ? 'Surrender at every count — on a hit-soft-17 game this is basic strategy, not an index'
+             : 'Surrender at +2 or higher'],
     ] : []),
   ];
   const devBlock = `<div class="chartblock"><h3>Deviations — Illustrious 18 + Fab 4</h3>
@@ -2943,7 +3028,10 @@ function pLegal(h){
   const two = h.cards.length===2;
   const pair = two && val(h.cards[0].r)===val(h.cards[1].r);
   return {
-    canDouble: two && !h.splitAces && bankroll>=h.bet,
+    /* the same rule Play enforces: without double-after-split a hand that came
+       from a split may not double, and grading it as if it could marks the
+       correct play wrong */
+    canDouble: two && !h.splitAces && bankroll>=h.bet && (S.das || !h.fromSplit),
     canSplit:  pair && !h.splitAces && sim.pHands.length<4 && bankroll>=h.bet,
     canSurrender: S.surrender && two && sim.pHands.length===1 && !h.fromSplit
   };
@@ -3478,13 +3566,13 @@ function showRamp(){
       `Bankroll = <b style="color:var(--ivory)">${units} units</b> → roughly <b style="color:${ror>25?'#E08A84':'var(--good)'}">${ror}% lifetime risk of ruin</b> (rule of thumb for a 1–8 spread on a decent game — more units, less risk).`;
   };
   refresh();
-  rampScrim.querySelectorAll('#riskSeg button').forEach(b=>b.onclick=()=>{ SIM.risk=b.dataset.v; save('bj_sim_v1',SIM); refresh(); });
+  rampScrim.querySelectorAll('#riskSeg button').forEach(b=>b.onclick=()=>{ SIM.risk=b.dataset.v; saveSim(); refresh(); });
   rampScrim.querySelector('#brSet').onclick = () => {
     const v = parseInt(rampScrim.querySelector('#brInput').value,10);
     if(!Number.isNaN(v) && v>=5){ bankroll=v; saveAll(); drawTrays(); renderPlay(phase==='settle'); refresh(); }
   };
   rampScrim.querySelector('#rampUse').onclick = () => {
-    SIM.unit = recUnit(SIM.risk); save('bj_sim_v1',SIM); syncSimUI();
+    SIM.unit = recUnit(SIM.risk); saveSim(); syncSimUI();
     rampScrim.remove(); rampScrim=null;
   };
   rampScrim.querySelector('#rampClose').onclick = () => { rampScrim.remove(); rampScrim=null; };
@@ -3508,7 +3596,7 @@ $$('#simSet .seg button').forEach(b=>b.onclick=()=>{
   const k = b.closest('.seg').dataset.sim;
   const v = b.dataset.v;
   SIM[k] = v==='true'?true: v==='false'?false: +v;
-  save('bj_sim_v1', SIM); syncSimUI();
+  saveSim(); syncSimUI();
   if(k==='seats' && (sim.phase==='bet'||sim.phase==='idle')){ buildSeats(); renderBetSpot(); }
   if(k==='voice' && !SIM.voice && typeof stopAllVoice==='function') stopAllVoice();
   if(k==='amb') ambSync();
@@ -3541,7 +3629,7 @@ async function simSit(){
   $('#simRulesNote').textContent = simRulesText();
   const v = parseInt($('#simBrStart').value,10);
   if(!Number.isNaN(v) && v>=5){ bankroll = v; saveAll(); }
-  save('bj_sim_v1', SIM);
+  saveSim();
   $('#simStart').style.display='none';
   $('#simSet').classList.remove('open');
   $('#simPip').innerHTML='';
@@ -3562,7 +3650,7 @@ async function simSit(){
 $('#simSitBtn').onclick = simSit;
 $('#simRulesBtn').onclick = () => { syncSettingsUI(); $('#scrim').classList.add('on'); };
 $('#voiceSel').onchange = e => {
-  SIM.voiceName = e.target.value; save('bj_sim_v1', SIM);
+  SIM.voiceName = e.target.value; saveSim();
     if(ALT_VOICES[SIM.voiceName]) loadVoicePack(SIM.voiceName);
     syncVoiceNote();
   if(useClips() && CLIPS.sample) playClip(CLIPS.sample, {important:true});
@@ -3624,13 +3712,23 @@ const CAMP = [
   pass:s=> s.dec[1]>=12 && s.dec[0]/s.dec[1]>=.95 && s.bets[1]>=6 && s.bets[0]/s.bets[1]>=.85 && s.checks[1]>=2 && s.checks[0]===s.checks[1] && !campState.heatHit},
 ];
 let campLevel=null, campState=null, campSimSaved=null;
+/* A campaign level's overrides are borrowed, not chosen, so they must never be
+   the copy that survives a refresh. This writes the player's own values back
+   over whatever the level is currently forcing - while still letting a setting
+   the level does NOT override be changed mid-level and stick. */
+function saveSim(){
+  if(campSimSaved && campLevel && campLevel.ov){
+    for(const k in SIM) if(!(k in campLevel.ov)) campSimSaved[k] = SIM[k];
+  }
+  save('bj_sim_v1', campSimSaved ? {...SIM, ...campSimSaved} : SIM);
+}
 const campDoneMap = () => stats.campaign.done;
 function campCurrentIdx(){ for(let i=0;i<CAMP.length;i++) if(!campDoneMap()[CAMP[i].id]) return i; return CAMP.length; }
 const campTab = p => document.querySelector('nav .tab[data-pane="'+p+'"]').click();
 function campCleanup(){
   drillFilter = null;
   if(campSimSaved){
-    Object.assign(SIM, campSimSaved); campSimSaved=null; save('bj_sim_v1', SIM); syncSimUI();
+    Object.assign(SIM, campSimSaved); campSimSaved=null; save('bj_sim_v1', SIM); syncSimUI();  /* campSimSaved is cleared first, so this writes the restored values */
     /* hand the table back cleanly when it's safe to */
     if(sim.seated && !sim.busy && sim.phase==='bet'){
       stopAllVoice(); ambStop();
@@ -3641,6 +3739,12 @@ function campCleanup(){
 }
 function campStart(idx){
   if(campLevel){ showToast('Finish or abandon the current level first.'); return; }
+  /* the first level of a chapter waits until its material has been shown */
+  const _ch = CAMP[idx].ch;
+  if(!briefSeen()[_ch] && CAMP.findIndex(l=>l.ch===_ch) === idx){
+    openBrief(_ch, ()=>campStart(idx));
+    return;
+  }
   const lv = CAMP[idx];
   campLevel = lv;
   campState = {n:0, ok:0, streak:0, hands:0, d:false, s:false, heatHit:false, checksOk:0};
@@ -3673,7 +3777,7 @@ function campStart(idx){
         campLevel=null; renderTracker(); showToast('Finish the current sim hand first.'); return;
       }
       campSimSaved = {...SIM};
-      Object.assign(SIM, lv.ov); save('bj_sim_v1', SIM);
+      Object.assign(SIM, lv.ov);   /* deliberately NOT saved - the overrides are the level's, not the player's */
       if(sim.seated){
         stopAllVoice(); ambStop();
         sim.seated=false; sim.phase='idle'; sim.log=[]; sim.round=0; sim.heat=0;
@@ -3839,6 +3943,324 @@ function campMiniRamp(){
     renderTracker(); campMiniRamp();
   });
 }
+/* Every chapter teaches what its levels test, before they test it. Written
+   against the grader rather than against blackjack in general: where the engine
+   does something a book would not - surrender resolved before pairs, the true
+   count left unrounded, a deck countdown answered with minus the held-out card -
+   the briefing says so, because that is what the level will mark. */
+const BRIEF = [
+/* 1 */ {t:`Sit down and use every button`, body:`
+<div class="key"><p>These two levels grade <b>operation, not accuracy</b>. Neither checks whether your play was correct. Level 1 wants <b>5 finished hands</b>. Level 2 wants <b>10 finished hands</b> that include at least one <b>double</b> and at least one <b>split</b>.</p></div>
+
+<h4>The table</h4>
+<p>Live rules, out of the box: <b>6 decks, dealer hits soft 17, DAS on, late surrender on, blackjack pays 3:2</b>. A fresh install starts you with a bankroll of <b>500</b> — one bankroll, shared with the Simulation table, kept between sessions.</p>
+<p>The 5 / 25 / 100 chips <b>set</b> the bet; they do not add together. It starts at 25. <b>Deal</b> (or Enter, or Space) puts it out. When the round settles, one button is left: <b>Next hand</b> — press it, or Enter, or Space.</p>
+
+<h4>The five moves</h4>
+<p>Once the cards are out, use the button or the single key beside it:</p>
+<table>
+<tr><td><b>Hit &middot; H</b></td><td>take another card</td></tr>
+<tr><td><b>Stand &middot; S</b></td><td>keep what you have</td></tr>
+<tr><td><b>Double &middot; D</b></td><td>first two cards only, and you need the bet again in the bankroll. Doubles your bet, gives you exactly one more card, hand over. Split aces never double — and if you switch <b>Double after split</b> off in Rules, no split hand can double at all.</td></tr>
+<tr><td><b>Split &middot; P</b></td><td>two cards of the same value. Costs a second bet. Up to four hands. Split aces get one card each and stop.</td></tr>
+<tr><td><b>Surrender &middot; R</b></td><td>while <b>Late surrender</b> is on — it is by default — your first decision only, on a single unsplit hand. Half the bet comes back.</td></tr>
+</table>
+<p>The buttons are labelled <b>Hit</b>, <b>Stand</b>, <b>Double</b>, <b>P Split</b> and <b>R Surrender</b>, so the letter for the last two sits ahead of the word rather than inside it. Split reads <i>value</i>, not rank, so a king next to a ten <b>is</b> a splittable pair. After a normal split you play the hands one at a time — the one you are acting on is outlined, and the buttons stay up until the second hand is finished. Only then does <b>Next hand</b> appear.</p>
+
+<h4>How the levels count</h4>
+<ul>
+<li>Hands must be played in the <b>Play</b> tab — starting the level takes you there. Hands dealt at the Simulation table do not count.</li>
+<li>A hand counts when the <b>round settles</b>, including rounds that end instantly on a blackjack, a bust, or a surrender.</li>
+<li>Splitting into two hands still counts as <b>one</b> hand.</li>
+<li>Do not wait for a pretty spot. Double is legal on almost every fresh two-card hand, so take the first one. A splittable pair turns up roughly one hand in seven, so split the first pair you are dealt, whatever it is.</li>
+<li><b>Ten is a floor, not a deadline.</b> Level 2 does not end at hand 10 — it keeps dealing until both moves are ticked. A pill reading <i>10 / 10 hands &middot; double &#10003; &middot; split &mdash;</i> is not a failure; it is a level still running, waiting on your split. It <b>fails</b> you at 40 hands with a move still missing.</li>
+<li>The tracker pill counts your hands, and on the second level adds a tick for each of the two moves as you use them. It carries an <b>Abandon</b> button. You cannot start another level while one is running.</li>
+</ul>
+
+<h4>The coach is watching. The level is not.</h4>
+<p>Every decision is graded against basic strategy and written into your Play stats. If Coach is on — it is by default, a toggle under <b>Rules &#9881;</b> — a line under the table tells you when you were off-book. <b>None of that affects these two levels.</b> Split a pair of tens purely to tick the box and you will be told it was wrong, and you will still pass. It costs you a second bet and some expected money — the bankroll is real — but nothing in the level, plus a permanent entry in the <b>Most-missed hands</b> list on the Stats tab. If either bothers you, tick the box on a pair you would split anyway.</p>
+<p>When the dealer shows an ace you get an <b>Insurance?</b> prompt: <b>Take it</b> or <b>Decline</b>. The coach marks taking it as a mistake every time. Decline it.</p>`},
+/* 2 */ {t:`One right answer per hand`, body:`
+<div class="key"><p>Every hand has exactly one right answer. The thing nobody expects: <b>surrender is part of basic strategy here, and it is checked before everything else.</b></p></div>
+
+<h4>What these five levels test</h4>
+<p>Levels 3, 4 and 5 drill one category each: hard totals, soft totals, pairs. Level 6 mixes all three. Level 7 wants 15 clean.</p>
+<p>Each level ends the moment the target is out of reach. On the 9-of-10 levels that is the <b>second</b> miss. On Level 6 (18 of 20) the <b>third</b>. On Level 7 the <b>first</b>.</p>
+
+<h4>Read the hand in this order</h4>
+<p>You do not have to spot the category unaided. The readout under your cards does it for you: a soft hand prints <b>two</b> numbers, a hard hand prints <b>one</b>, and Split lights up only on a real pair. On a soft hand the second number is the total you play - the first is the same hand counting the ace as 1, and playing that one is a graded miss. A-7 reads <b>8 / 18</b>: treat it as hard 8 and you hit where the book doubles. A,A reads <b>2 / 12</b>, and it is still a pair - answer pairs as pairs, whatever the readout says.</p>
+<ul>
+<li><b>Pair</b> first - equal values, so 10-K is a pair of tens; A,A is a pair, not a soft 12.</li>
+<li><b>Soft</b> - an ace still worth 11 (A-7 is soft 18).</li>
+<li><b>Hard</b> - everything else.</li>
+</ul>
+<p>Answer the pair, not the total: 6,6 is not hard 12, 7,7 is not hard 14, 9,9 is not hard 18.</p>
+
+<h4>Surrender comes first</h4>
+<p>Defaults: surrender on, dealer hits soft 17, double after split on. Before anything else the book folds:</p>
+<ul>
+<li>Hard 16 vs 9, 10 or A</li>
+<li>Hard 15 vs 10, and hard 15 vs A</li>
+<li>Hard 17 vs A</li>
+<li>8,8 vs A - the one pair the book folds instead of splitting</li>
+</ul>
+<p><b>Surrender is a hard-hand move only.</b> The R button stays lit on every hand, but the book never folds a soft hand - on Level 4, R is always wrong. Among pairs, only 8,8 vs A.</p>
+<p>In the hard drill <b>16 vs 10 is Surrender</b> - not stand, not hit. But 8,8 vs 10 is still a Split.</p>
+<p>With surrender off, all of these revert and R greys out. On a stand-17 dealer, three go: 15 vs A hits, 17 vs A stands, 8,8 vs A splits. Only 16 vs 9/10/A and 15 vs 10 survive both dealer rules.</p>
+
+<h4>Hard totals</h4>
+<table>
+<tr><td>17 or more</td><td>Stand</td></tr>
+<tr><td>13-16</td><td>Stand vs 2-6, hit vs 7 through A</td></tr>
+<tr><td>12</td><td>Stand vs 4-6 only, hit vs 2, 3 and 7 through A</td></tr>
+<tr><td>11</td><td>Double, ace included (the dealer hits soft 17)</td></tr>
+<tr><td>10</td><td>Double vs 2-9, hit vs 10 or A</td></tr>
+<tr><td>9</td><td>Double vs 3-6, otherwise hit</td></tr>
+<tr><td>8 or less</td><td>Hit</td></tr>
+</table>
+
+<h4>Soft totals</h4>
+<table>
+<tr><td>Soft 20</td><td>Stand</td></tr>
+<tr><td>Soft 19 (A-8)</td><td>Stand, except double vs 6</td></tr>
+<tr><td>Soft 18 (A-7)</td><td>Double vs 2-6, stand vs 7 and 8, hit vs 9, 10, A</td></tr>
+<tr><td>Soft 17 (A-6)</td><td>Double vs 3-6, otherwise hit - never stand</td></tr>
+<tr><td>Soft 15-16</td><td>Double vs 4-6, otherwise hit</td></tr>
+<tr><td>Soft 13-14</td><td>Double vs 5-6, otherwise hit</td></tr>
+</table>
+<p>Soft 19 vs 6 and soft 18 vs 2 double only on an H17 game; on stand-17 both stand.</p>
+
+<h4>Pairs</h4>
+<table>
+<tr><td>A,A</td><td>Always split</td></tr>
+<tr><td>10,10</td><td>Never split - it is a hard 20. Stand</td></tr>
+<tr><td>9,9</td><td>Split vs 2-6 and vs 8-9. Stand vs 7, 10 and A</td></tr>
+<tr><td>8,8</td><td>Always split (vs A, see surrender above)</td></tr>
+<tr><td>7,7</td><td>Split vs 2-7, otherwise hit</td></tr>
+<tr><td>6,6</td><td>Split vs 2-6, otherwise hit</td></tr>
+<tr><td>4,4</td><td>Split vs 5 and 6 only, otherwise hit</td></tr>
+<tr><td>3,3 and 2,2</td><td>Split vs 2-7, otherwise hit</td></tr>
+</table>
+<p>Three rows bend with double-after-split: without it, 6,6 splits only vs 3-6, 4,4 never splits, 3,3 and 2,2 only vs 4-7.</p>
+
+<h4>How the drill grades you</h4>
+<ul>
+<li>Your answer locks the instant you press the button or the key - there is no confirm. The coach then prints the book move and why, and the action bar becomes <b>Next (space)</b>. You have almost no room on these levels, so read it.</li>
+<li>Once you have answered, H, S, D, P and R all <b>advance</b> instead of answering - a double-tap skips the explanation and drops you on a live hand.</li>
+<li>Doubling is always legal here. Wherever the book doubles, <b>Double</b> is the graded answer, even where the chart writes "double, otherwise stand."</li>
+<li>The campaign forces Basic strategy mode; the count never enters these levels.</li>
+<li>The hard drill deals totals 9 through 16, weighted toward 12, 15 and 16. A ten is three times as likely as any other upcard in every drill this chapter.</li>
+</ul>`},
+/* 3 */ {t:`One number, and it has to be exact`, body:`
+<div class="key"><p>This chapter is one number. Start at <b>0</b> at the shuffle. Add 1 for every 2, 3, 4, 5 or 6. Subtract 1 for every 10, J, Q, K or ace. Ignore 7, 8 and 9. That is the <b>running count</b>, and every level here grades it exactly.</p></div>
+
+<h4>The tags</h4>
+<table>
+<tr><td><b>2 3 4 5 6</b></td><td>+1</td></tr>
+<tr><td><b>7 8 9</b></td><td>0</td></tr>
+<tr><td><b>10 J Q K A</b></td><td>-1</td></tr>
+</table>
+<p>A 52-card deck holds twenty +1s, twenty -1s and twelve zeros, so counted all the way through it ends on exactly <b>0</b>. Three levels here are built on that; a fourth uses it as a self-check.</p>
+
+<h4>Count checks: L8 and L13</h4>
+<p>The flash shoe deals a whole shoe one card at a time — 312 cards at the default six decks, no cut card. <b>Pause &amp; check</b> stops it and asks you for a number.</p>
+<ul>
+<li>It wants the <b>running count</b>: the raw signed total, not a true count. It must match <b>exactly</b>; there is no tolerance. The coach also prints a "true count" line after grading — that is next chapter.</li>
+<li><b>One wrong check ends the level.</b> You get <b>Retry</b> and <b>Walk away</b>, nothing in between.</li>
+<li>The shoe <b>stays stopped after you answer</b>. The button turns into <b>Resume</b> — press it, or nothing moves. Fatal on L13, which only ends when the last card of the shoe is dealt.</li>
+<li><b>Auto-check</b> set to every 20 or every 40 stops the shoe on its own schedule, and those checks are graded exactly like the ones you asked for. On L13 that is roughly fifteen forced checks instead of your two. <b>Set Auto-check to Off before starting L13.</b> Off is the default; check it anyway.</li>
+<li><b>L8</b> needs one clean check and ends the moment you get it. Speed is not graded; slow the slider to 2.2s a card if you need to.</li>
+<li><b>L13</b> needs <b>two</b> clean checks <i>and</i> the shoe dealt all the way to its last card. It sets 1.0s/card for you; 312 cards is over five minutes of unbroken counting. Change the deck count in Rules and that number moves with it.</li>
+<li>At shoe end the coach prints a final running count — that is the shoe's number, not yours, and on a fully dealt shoe it is always <b>+0</b>. Use it as a self-check: if your head says +7, you drifted. It is not graded; the level was won or lost on your checks.</li>
+</ul>
+
+<h4>The countdowns: L9 to L12</h4>
+<p>One 52-card deck, self-paced. Tap the card area or press Space for each card. A wrong count fails the level immediately, on all four.</p>
+<ul>
+<li><b>L9</b> shows 26 cards and gives you a number box. Type the exact total, plus or minus.</li>
+<li><b>L10, L11 and L12</b> show 51 cards — the 52nd is held back, unseen. Three buttons, <b>+1 / 0 / -1</b>, and no number box. Your count after 51 cards <i>is</i> the answer.</li>
+<li>If you finish on +4 you did not count correctly. There is no "I don't know" button — you will guess, and one guess in three passes you. Do not count that as a clear.</li>
+</ul>
+
+<h4>How you get fast: cancellation</h4>
+<p>51 cards in 35 seconds is about <b>0.7 seconds a card</b>. You do not get there by adding faster; you get there by not adding most of them. Read the cards in <b>pairs</b>: a ten landing next to a five cancels to nothing, so cancel it and move on. King-four, zero. Five-two, plus two. Queen-jack, minus two. Most pairs cancel, so you do a fraction of the arithmetic.</p>
+<ul>
+<li>You control the pace here, so work in twos: take two taps, net those two cards into one adjustment, then move your number once. The card area shows only the latest card, so the pairing happens in your head.</li>
+<li>Say the running <b>total</b> to yourself — "plus two... plus two... plus one" — never the card names. Names are what slow people down.</li>
+<li><b>Never re-add from the start.</b> You carry one number forward, not a list. Lose it and the run is gone.</li>
+<li>Build the habit on L9 and L10, where nothing is timed. By L11 it has to be automatic.</li>
+</ul>
+
+<h4>The clock: L11 and L12</h4>
+<ul>
+<li>The clock starts when you press the campaign card's <b>START</b> (or <b>Replay</b>, once cleared), not when you tap your first card. So the moment you land on the Count tab, press <b>Start countdown</b> yourself — it re-deals a fresh 51 and resets the timer to 0.0s.</li>
+<li>It stops the moment the last card appears. Deliberating afterwards is free.</li>
+<li>L11 wants 51 cards correct in <b>35 seconds or less</b>. L12, <b>30 or less</b>.</li>
+<li>Accuracy is checked first. A wrong count fails you even if you were fast.</li>
+</ul>`},
+/* 4 */ {t:`Divide it, then price it`, body:`
+<div class="key"><p>True count = running count &divide; decks still left. Plain division &mdash; the app never rounds it for you, so keep the fraction.</p></div>
+
+<h4>The four levels</h4>
+<ul>
+<li><b>Do the Division</b> &mdash; 10 questions, 8 correct. It shows <i>RC +9 &middot; 4.5 decks left</i>; you type the true count.</li>
+<li><b>Reflex Division</b> &mdash; same question, <b>8 in a row</b>. A miss resets you to 0. No question limit. Watch "streak N / 8" in the campaign pill at the <b>bottom</b> of the screen, not the Streak pill beside the answer box &mdash; that one counts the whole session and does not reset when the level starts.</li>
+<li><b>Eyeball the Tray</b> &mdash; 6 trays, 5 correct.</li>
+<li><b>Price the Count</b> &mdash; 10 true counts, 9 correct. Pick the bet from the dollar buttons.</li>
+</ul>
+
+<h4>The division</h4>
+<p>The running count runs from &minus;14 to +14 and is never 0. Decks left comes in half-deck steps, from 0.5 up to your Rules deck count capped at 6.0: 0.5&ndash;6.0 on a six- or eight-deck game, only to 2.0 on a two-deck game. Small divisors make big answers: +9 over 0.5 is +18. Signs carry through: &minus;6 over 2 is &minus;3.</p>
+<p>Graded within <b>&plusmn;0.5</b> of the exact answer: +7 over 3 is 2.33, so +2 and +2.5 pass, but +3 misses by 0.67 and fails.</p>
+<p>Do not let that tolerance become a rounding habit; later levels compare the raw fraction against hard thresholds. Practise it in Count tab, <b>True-count quiz</b>.</p>
+
+<h4>The tray</h4>
+<p>The tray holds the <b>dead</b> cards. The question asks what is <b>left</b>: six minus what you see. Always a six-deck shoe, whatever Rules says.</p>
+<p>The answer is always between about 1 and 5 decks left. A thin sliver at the bottom is about 5 left. A stack level with the top rim of the tray's front wall is about 2.5 left. The stack climbs above that rim; the tallest is about 1 left. Round to the nearest half. Tolerance is &plusmn;0.5 and the true answer is never a neat half, so a correct nearest-half read always passes.</p>
+
+<h4>The ramp</h4>
+<p>Bands, not rounding. The top of each band is exclusive.</p>
+<table>
+<tr><td><b>True count</b></td><td><b>Bet</b></td></tr>
+<tr><td>under +2 &mdash; every negative, 0, +1.9</td><td><b>1 unit</b></td></tr>
+<tr><td>+2 to under +3</td><td><b>2 units</b></td></tr>
+<tr><td>+3 to under +4</td><td><b>4 units</b></td></tr>
+<tr><td>+4 to under +5</td><td><b>6 units</b></td></tr>
+<tr><td>+5 and up</td><td><b>8 units</b></td></tr>
+</table>
+<p>No 3-unit rung: +2.5 is still 2 units, +4.9 still 6 units. It serves half counts, drawing from &minus;2, &minus;1, 0, +0.5, +1, +1.5, +2, +2.5, +3, +3.5, +4, +4.5, +5, +6.</p>
+<p>The buttons are dollars. Multiply the unit by 1, 2, 4, 6 or 8, then clamp into the table limits printed on the same line. At the default $25 unit and $5&ndash;$1,000 table nothing clamps: the rungs are $25 / $50 / $100 / $150 / $200, and every round shows <b>four buttons</b> &mdash; the right one plus three of the other four rungs. Clamping can make two rungs share a figure without changing that: at a $100 unit on a $500-max table the top two rungs both land on $500, but four distinct amounts remain, so you still get four buttons. You only see fewer than four when three or more rungs collapse together &mdash; a $100 unit on a $200-max table leaves just $100 and $200, so two buttons. Read the unit off that line every time; it moves &mdash; the panel's suggestion at a $500 bankroll sets it to $5 on Standard.</p>
+<p>A negative count gets 1 unit &mdash; unless your unit is below the table minimum, in which case the minimum wins. Ignore the Bet ramp panel's "Negative shoe: table minimum" note. The answer must be exact; the one-unit slack you get in Simulation does not apply here.</p>
+
+<h4>How they end</h4>
+<p>Each level stops when its target is out of reach: the division quiz on your third miss, the tray and ramp on your second. The streak level has no cap; it just resets to zero.</p>`},
+/* 5 */ {t:`The count pays in chips, not in plays`, body:`
+<div class="key"><p>Deviations are <b>off</b> for all five levels. The count sets your <b>bet</b> and nothing else: play the book every hand, decline insurance at every count. Heat is off.</p></div>
+
+<h4>How a shoe is graded</h4>
+<p>Nothing fails you mid-shoe. The shoe is graded in one go when the next shuffle starts — the end of the round the cut card appears in. Leaving mid-shoe scores nothing.</p>
+
+<h4>Decisions</h4>
+<ul>
+<li>Every action on your own hand is one graded decision: hit three times, three decisions.</li>
+<li>Insurance and even money are graded too. With deviations off the book <b>always declines</b>: no at +5 as at −5.</li>
+<li>A button the spot does not allow is ignored, not marked wrong.</li>
+</ul>
+<p>Surrender is book, checked before everything else.</p>
+<table>
+<tr><td>first two cards</td><td>H17 (default)</td><td>dealer stands soft 17</td></tr>
+<tr><td>hard 16 v 9, 10, A</td><td><b>Surrender</b></td><td><b>Surrender</b></td></tr>
+<tr><td>8,8 v 9 or 10</td><td><b>Split</b></td><td><b>Split</b></td></tr>
+<tr><td>hard 15 v 10</td><td><b>Surrender</b></td><td><b>Surrender</b></td></tr>
+<tr><td>hard 15 v A</td><td><b>Surrender</b></td><td>Hit</td></tr>
+<tr><td>hard 17 v A</td><td><b>Surrender</b></td><td>Stand</td></tr>
+<tr><td>8,8 v A</td><td><b>Surrender</b></td><td><b>Split</b></td></tr>
+</table>
+<p>Late surrender must be on in Rules ⚙ (it is by default). Off, every <b>Surrender</b> above becomes Hit — except hard 17 v A, which stands, and 8,8 v A, which splits. Surrender also dies the moment you hit, double or split: hard 16 v a ten is Surrender on two cards, Hit on three or more — never Stand, at any count.</p>
+
+<h4>Bets</h4>
+<p>One bet is graded per round, the moment you press Deal. Sitting out grades no bet and no decisions. The minimums below are per shoe. The target comes from the true count, in units:</p>
+<table>
+<tr><td>under +2</td><td><b>1 unit</b></td></tr>
+<tr><td>+2 to under +3</td><td><b>2 units</b></td></tr>
+<tr><td>+3 to under +4</td><td><b>4 units</b></td></tr>
+<tr><td>+4 to under +5</td><td><b>6 units</b></td></tr>
+<tr><td>+5 and above</td><td><b>8 units</b></td></tr>
+</table>
+<p>No 3-unit rung. The true count is never rounded: +1.9 is one unit, +2.5 is two. Your bet passes within <b>one unit</b> of the target — unit times multiplier, then clamped to the table limits. The unit is whatever the <b>Bet ramp</b> panel is set to: $25 out of the box, and the risk styles in that panel recommend another that its <b>Use $… as my unit</b> button applies. This chapter never changes it for you. Every target moves with it, which is why the table above is in units and not dollars. On L18, L19 and L21 the HUD prints the exact dollar target; on L20 and L22 it does not, so know your unit before you sit.</p>
+
+<h4>Count checks</h4>
+<ul>
+<li><b>Check count</b> opens while you are betting or on your turn, not while cards are moving. It asks the <b>running</b> count, as an exact whole number.</li>
+<li>Checks only score when the count readout is off. L18, L19 and L21 leave it on, so a check there does nothing.</li>
+<li>L20 wants two, L22 wants one, and <b>every check you take must be right</b>. A third check answered wrong fails a passing shoe.</li>
+<li>With both readouts off it also asks decks left and will not submit until you fill that box; only the running count decides the check.</li>
+</ul>
+
+<h4>Counting a live table</h4>
+<p>Every card counts as it is exposed, bots' and dealer's, not just yours; the hole card when it turns over. The shuffle's burn card is never counted. (At 1 or 2 decks the game is pitch: your face-down cards count when you press and hold to peek; the bots' cannot be peeked and count only when turned over.) With the readouts off the tray shows <i>N in discard</i>: <b>cards</b>, not decks. At the betting moment, decks left = (52 × your deck setting − N) ÷ 52. That holds at the betting moment only — mid-hand the tray has not been swept yet, so N lags by every card still on the table. A shoe that runs dry mid-round is reshuffled and the running count resets to zero.</p>
+
+<h4>The five levels</h4>
+<table>
+<tr><td><b>L18</b></td><td>1 bot, dealer silent, HUD on</td><td>85% of 8+ decisions</td></tr>
+<tr><td><b>L19</b></td><td>1 bot, dealer silent, HUD on</td><td>80% of 6+ bets</td></tr>
+<tr><td><b>L20</b></td><td>1 bot, dealer silent, HUD off</td><td>2 clean checks + 85% of 6+ decisions</td></tr>
+<tr><td><b>L21</b></td><td>3 bots, dealer talking, HUD on</td><td>90% of 10+ decisions</td></tr>
+<tr><td><b>L22</b></td><td>3 bots, dealer talking, HUD off</td><td>1 clean check + 85% of 6+ decisions + 70% of 5+ bets</td></tr>
+</table>
+<p>Each level sets the seat count, the dealer voice and the HUD for you, and hands your own table options back when it ends. L18, L19 and L20 seat one bot, Marcus, and keep the dealer quiet. L21 and L22 fill the table — Marcus, Brenda and Earl — and turn the dealer's mouth on. Three bots eat cards, so a shoe holds fewer rounds: that is why L21's ten-decision floor and L22's five-bet floor bite.</p>
+<p>HUD on shows running count, decks left, true count and the ramp's bet in dollars.</p>`},
+/* 6 */ {t:`When the count changes the play`, body:`
+<div class="key"><p>The count changes a short list of spots, each at a fixed number. The app compares the <b>exact</b> true count, and <b>surrender is decided before any index</b>.</p></div>
+
+<h4>The deviation drill</h4>
+<p>Each card carries a true count on a pill, always at least half a point off the index; play it as your real count. L23 needs 10 of 12; L24 needs 14 of 15.</p>
+
+<h4>Surrender outranks every index</h4>
+<p>On the default rules (soft-17 hit, surrender on) the book surrenders <b>16 vs 9, 16 vs 10, 16 vs A, 15 vs A, hard 17 vs A</b> and <b>8,8 vs A</b> on the first two cards at any count. A pair of eights is not a hard 16 here: against a 9 or a ten the book still <b>splits</b> it, and only against an ace does it surrender. So the pill is a decoy on <b>16 vs 10</b>, <b>16 vs 9</b> and <b>15 vs A</b>.</p>
+<p>With surrender off, or after you have hit, they are standing indices: stand 16 vs 10 at 0 or higher, 16 vs 9 at +5, 15 vs 10 at +4; below, hit.</p>
+<p>Three move with the count: <b>15 vs 10</b> at 0, <b>15 vs 9</b> at +2 and <b>14 vs 10</b> at +3 or higher; below those, hit.</p>
+
+<h4>The other indices</h4>
+<table>
+<tr><td>12 vs 2</td><td><b>Stand</b> +3 or higher</td></tr>
+<tr><td>12 vs 3</td><td><b>Stand</b> +2 or higher</td></tr>
+<tr><td>12 vs 4</td><td><b>Hit</b> below 0</td></tr>
+<tr><td>12 vs 5</td><td><b>Hit</b> &minus;2 or lower</td></tr>
+<tr><td>12 vs 6</td><td><b>Hit</b> &minus;1 or lower</td></tr>
+<tr><td>13 vs 2</td><td><b>Hit</b> &minus;1 or lower</td></tr>
+<tr><td>13 vs 3</td><td><b>Hit</b> &minus;2 or lower</td></tr>
+<tr><td>9 vs 2</td><td><b>Double</b> +1 or higher</td></tr>
+<tr><td>9 vs 7</td><td><b>Double</b> +3 or higher</td></tr>
+<tr><td>10 vs 10</td><td><b>Double</b> +4 or higher</td></tr>
+<tr><td>10 vs A</td><td><b>Double</b> +4 or higher</td></tr>
+<tr><td>10,10 vs 5</td><td><b>Split</b> +5 or higher</td></tr>
+<tr><td>10,10 vs 6</td><td><b>Split</b> +4 or higher</td></tr>
+<tr><td>Insurance</td><td><b>Take</b> +3 or higher</td></tr>
+</table>
+<p>&ldquo;Or higher&rdquo; and &ldquo;or lower&rdquo; include the number itself &mdash; at exactly +2 you stand 12 vs 3. Only two are strict: 12 vs 4 hits <i>below</i> 0 (at 0, stand); 15 vs 10 stops surrendering <i>below</i> 0 (at 0, still surrender). 11 vs A doubles at +1 only on a stand-soft-17 game; the default rules double it anyway. The Chart tab's <b>13 vs 2</b> says &ldquo;Hit below &minus;1&rdquo;; the grader hits <i>at</i> &minus;1 &mdash; trust this table.</p>
+
+<h4>L25 and L26</h4>
+<p>Both hide the running count and turn heat on. L26 also hides decks-remaining; on L25, hide it under <b>Table setup &#9662;</b>. Use the raw true count: +2.9 is not +3, so no insurance.</p>
+<p>Every action you take is a graded decision: hit, stand, <b>double, split, surrender</b>, and each insurance answer. Hit, hit, stand is three, and a wrong double counts against the percentage exactly like a wrong hit.</p>
+<p><b>L25</b> is graded the moment you press <b>Leave table</b>: 30+ decisions at 93%, and the pit boss must never appear. There is no early exit &mdash; press Leave before you have 30 decisions and the level fails on the spot.</p>
+<p><b>L26</b> is graded when the shoe runs out and the table shuffles, so play past the cut card: 12+ decisions at 95% (11 of 12 is only 92%), 6+ opening bets with 85% on the ramp (at a bare 6 that means all six &mdash; 5 of 6 is only 83%, and sat-out rounds never count as bets), and 2+ count checks with <i>every</i> check right. A check asks the running count. Fill the decks-left box: blank, and <b>Check</b> does nothing, so the check never registers.</p>
+<p>Ramp: 1 unit below +2, 2 from +2, 4 from +3, 6 from +4, 8 from +5. Anything within one unit passes.</p>
+
+<h4>Heat</h4>
+<p>HEAT only matters if the bar fills. Then the pit boss comes over, the table reshuffles, and the bar drops to about 40%. On L26 that reshuffle grades the shoe as a fail; on L25 it looks identical but grades nothing &mdash; the sitting can no longer pass.</p>
+<p>It climbs when your bet moves two or more units the way the true count just moved, when your biggest bet is more than eight times your smallest, and when you sit out a round below true &minus;0.5. Betting exactly what the ramp asks keeps your spread at eight times &mdash; just under the line, so a perfect ramp and a cold pit boss are compatible. Dropping <i>below</i> your 1-unit bet in a bad shoe is what puts you over. Holding your bet steady cools it; <b>Chat back</b>, on screen about seven seconds, cools it a full point.</p>`}
+];
+
+/* =====================================================================
+   CHAPTER BRIEFINGS — teach what the chapter is about to grade.
+
+   Shown once, before the first level of each chapter, and re-openable from the
+   chapter heading afterwards. A briefing you cannot get back to is a wall
+   rather than a reference.
+
+   Every number in BRIEF is checked against the engine that grades it. A
+   briefing that disagrees with the grader is worse than no briefing, because
+   the player is taught one thing and then marked wrong for it.
+   ===================================================================== */
+function briefSeen(){ stats.briefed = stats.briefed || {}; return stats.briefed; }
+
+function openBrief(ci, then){
+  const b = BRIEF[ci];
+  if(!b){ then && then(); return; }        /* never block a level on a missing briefing */
+  briefSeen()[ci] = true; saveAll();
+  $('#briefKick').textContent = 'Chapter ' + (ci+1) + ' \u00b7 ' + (CAMP_CH[ci] ? CAMP_CH[ci].t : '');
+  $('#briefTitle').textContent = b.t;
+  $('#briefBody').innerHTML = b.body;
+  $('#briefBody').scrollTop = 0;
+  const go = $('#briefGo');
+  go.textContent = then ? 'Start the level' : 'Back to the campaign';
+  const close = ()=>{ $('#briefScrim').classList.remove('on'); renderCampaign(); };
+  go.onclick = ()=>{ $('#briefScrim').classList.remove('on'); if(then) then(); else renderCampaign(); };
+  $('#briefClose').onclick = close;
+  $('#briefScrim').classList.add('on');
+}
+
 /* ----- campaign screen ----- */
 function renderCampaign(){
   const wrap = $('#campList'); if(!wrap) return;
@@ -3849,7 +4271,9 @@ function renderCampaign(){
     : `<p class="lede">${clearCount} of 26 levels cleared. Next: <b>${CAMP[cur].t}</b> — ${CAMP[cur].g.toLowerCase()}.</p>`;
   let html='';
   CAMP_CH.forEach((c,ci)=>{
-    html += `<h3><span class="num">${ci+1}</span>${c.t}</h3><p class="chf">${c.f}</p>`;
+    html += `<h3><span class="num">${ci+1}</span>${c.t}`+
+            (BRIEF[ci] ? `<button class="briefread" data-brief="${ci}">What this chapter teaches</button>` : '')+
+            `</h3><p class="chf">${c.f}</p>`;
     CAMP.forEach((l,idx)=>{
       if(l.ch!==ci) return;
       const st = done[l.id] ? 'done' : idx===cur ? 'open' : 'locked';
@@ -3865,6 +4289,7 @@ function renderCampaign(){
   });
   wrap.innerHTML = html;
   wrap.querySelectorAll('[data-camp]').forEach(b=> b.onclick = ()=>campStart(+b.dataset.camp));
+  wrap.querySelectorAll('[data-brief]').forEach(b=> b.onclick = ()=>openBrief(+b.dataset.brief, null));
 }
 
 /* guide "jump to tab" buttons */
