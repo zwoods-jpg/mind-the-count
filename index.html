@@ -2207,6 +2207,9 @@ let voicesReady = [];
 function populateVoiceSel(){
   const sel = $('#voiceSel'); if(!sel) return;
   const opts = ['<option value="recorded"'+(SIM.voiceName==='recorded'?' selected':'')+'>Zack — recorded dealer</option>'];
+  Object.keys(ALT_VOICES).forEach(n=>{
+    opts.push('<option value="'+n+'"'+(SIM.voiceName===n?' selected':'')+'>'+ALT_VOICES[n]+'</option>');
+  });
   voicesReady.forEach(v=>{
     const label = v.name.replace('Microsoft ','').replace(/ - English \(.+\)$/,'').replace(/ \(Natural\)/,' · Natural');
     opts.push(`<option value="${v.name.replace(/"/g,'&quot;')}"${v.name===SIM.voiceName?' selected':''}>${label}</option>`);
@@ -2219,8 +2222,52 @@ function loadVoices(){
   if(!SIM.voiceName) SIM.voiceName = 'recorded';
   populateVoiceSel();
 }
-const useClips = () => (SIM.voiceName==='recorded' || !SIM.voiceName) && typeof CLIPS!=='undefined';
+/* ---------- alternate dealer voices ----------
+   Packs live in voices/<name>.js and are fetched the first time that voice is
+   chosen. Until one arrives the app falls back to the recorded dealer, so
+   picking a voice on a dead connection degrades to something that still works
+   rather than to silence. */
+const ALT_VOICES = {
+  warm: 'A career dealer \u2014 male, warm and easy',
+  calm: 'A calm dealer \u2014 female, unhurried',
+};
+window.MTC_VOICEPACK = window.MTC_VOICEPACK || {};
+let voicePackLoading = null;
+
+function altPack(){ return window.MTC_VOICEPACK[SIM.voiceName] || null; }
+
+function loadVoicePack(name){
+  if(!ALT_VOICES[name] || window.MTC_VOICEPACK[name] || voicePackLoading===name) return;
+  voicePackLoading = name;
+  const s = document.createElement('script');
+  s.src = 'voices/' + name + '.js';
+  s.onload  = () => { voicePackLoading = null; syncVoiceNote(); };
+  s.onerror = () => {
+    voicePackLoading = null;
+    syncVoiceNote('That voice could not be downloaded. Using the recorded dealer.');
+  };
+  document.head.appendChild(s);
+  syncVoiceNote('Downloading voice\u2026 (once only)');
+}
+
+function syncVoiceNote(msg){
+  const el = document.getElementById('voiceNote');
+  if(!el) return;
+  if(msg){ el.textContent = msg; return; }
+  el.textContent = ALT_VOICES[SIM.voiceName]
+    ? (altPack() ? ALT_VOICES[SIM.voiceName] : 'Will download when you next deal.')
+    : '';
+}
+
+/* Recorded clips are used for Zack's voice AND for a loaded alternate pack -
+   both are real audio. Only the browser speechSynthesis path is different. */
+const useClips = () => (typeof CLIPS!=='undefined') &&
+  (SIM.voiceName==='recorded' || !SIM.voiceName || (ALT_VOICES[SIM.voiceName] && altPack()));
+
+/* Whichever bank the chosen voice draws from. */
+const clipBank = () => (ALT_VOICES[SIM.voiceName] && altPack()) || CLIPS;
 if(window.speechSynthesis){ loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+if(ALT_VOICES[SIM.voiceName]) loadVoicePack(SIM.voiceName);
 function speak(text, opts){
   if(!SIM.voice || !window.speechSynthesis) return;
   if(speechSynthesis.pending && !(opts&&opts.important)) return; /* don't stack chatter */
@@ -2416,7 +2463,8 @@ const say = (k, opts) => {
   const i = Math.floor(Math.random()*a.length);
   const t = a[i];
   if(!t) return t;
-  if(useClips() && CLIPS[k] && CLIPS[k][i]) playClip(CLIPS[k][i], opts);
+  const _bank = clipBank();
+  if(useClips() && _bank[k] && _bank[k][i]) playClip(_bank[k][i], opts);
   else speak(t, opts);
   return t;
 };
@@ -2710,7 +2758,8 @@ async function shuffleCeremony(first){
     frac = await playerCutUI();
   } else {
     const cb = sim.bots[sim.cutterIdx].name.toLowerCase();
-    if(useClips() && CLIPS.cutBot && CLIPS.cutBot[cb]) playClip(CLIPS.cutBot[cb], {important:true});
+    const _cb = clipBank();
+      if(useClips() && _cb.cutBot && _cb.cutBot[cb]) playClip(_cb.cutBot[cb], {important:true});
     else speak(TALK.cutBot[0]+' '+sim.bots[sim.cutterIdx].name+'?');
     await sleep(T(700));
     frac = 0.2 + Math.random()*0.6;
@@ -3514,6 +3563,8 @@ $('#simSitBtn').onclick = simSit;
 $('#simRulesBtn').onclick = () => { syncSettingsUI(); $('#scrim').classList.add('on'); };
 $('#voiceSel').onchange = e => {
   SIM.voiceName = e.target.value; save('bj_sim_v1', SIM);
+    if(ALT_VOICES[SIM.voiceName]) loadVoicePack(SIM.voiceName);
+    syncVoiceNote();
   if(useClips() && CLIPS.sample) playClip(CLIPS.sample, {important:true});
   else speak('This is your dealer speaking. Good luck out there.', {important:true});
 };
