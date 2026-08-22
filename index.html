@@ -2261,8 +2261,8 @@ function syncVoiceNote(msg){
 
 /* Recorded clips are used for Zack's voice AND for a loaded alternate pack -
    both are real audio. Only the browser speechSynthesis path is different. */
-const useClips = () => (typeof CLIPS!=='undefined') &&
-  (SIM.voiceName==='recorded' || !SIM.voiceName || (ALT_VOICES[SIM.voiceName] && altPack()));
+const useClips = () => !!((typeof CLIPS!=='undefined') &&
+  (SIM.voiceName==='recorded' || !SIM.voiceName || (ALT_VOICES[SIM.voiceName] && altPack())));
 
 /* Whichever bank the chosen voice draws from. */
 const clipBank = () => (ALT_VOICES[SIM.voiceName] && altPack()) || CLIPS;
