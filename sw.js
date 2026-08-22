@@ -1,5 +1,5 @@
 /* Mind The Count — offline service worker */
-const CACHE = 'mtc-v2';
+const CACHE = 'mtc-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -8,7 +8,11 @@ const ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/icon-180.png'
+  './icons/icon-180.png',
+  './favicon.ico',
+  './icons/favicon-16.png',
+  './icons/favicon-32.png',
+  './icons/favicon-48.png'
 ];
 
 self.addEventListener('install', e => {
