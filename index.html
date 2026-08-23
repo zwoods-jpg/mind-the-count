@@ -2285,7 +2285,7 @@ function buildChart(){
     ['9 vs 2','+1','Double at +1 or higher'],
     ['10 vs A','+4','Double at +4 or higher'],
     ['9 vs 7','+3','Double at +3 or higher'],
-    ['13 vs 2','−1','Hit at −1 or lower'],
+    ['13 vs 2','−1','Hit below −1'],
     ['12 vs 4','0','Hit below 0'],
     ['12 vs 5','−2','Hit at −2 or lower'],
     ['12 vs 6','−1','Hit at −1 or lower'],
@@ -3092,14 +3092,16 @@ function simBook(cards, up, opts, tc){
     if(total===16 && up===10 && tc>=0 && b.a==='H') return dev('S','I18: stand 16 v 10 at TC 0 or better.');
     if(total===16 && up===9  && tc>=5 && b.a==='H') return dev('S','I18: stand 16 v 9 at TC +5.');
     if(total===15 && up===10 && tc>=4 && b.a==='H') return dev('S','I18: stand 15 v 10 at TC +4.');
-    if(total===13 && up===2 && tc<=-1 && b.a==='S') return dev('H','I18: hit 13 v 2 below TC −1.');
-    if(total===13 && up===3 && tc<=-2 && b.a==='S') return dev('H','I18: hit 13 v 3 at TC −2.');
+    /* The index is the count at which you STILL stand; the deviation is below it.
+       These four were written with <=, so each fired one true count early. */
+    if(total===13 && up===2 && tc< -1 && b.a==='S') return dev('H','I18: hit 13 v 2 below TC −1.');
+    if(total===13 && up===3 && tc< -2 && b.a==='S') return dev('H','I18: hit 13 v 3 below TC −2.');
     if(total===12){
       if(up===2 && tc>=3 && b.a==='H') return dev('S','I18: stand 12 v 2 at TC +3.');
       if(up===3 && tc>=2 && b.a==='H') return dev('S','I18: stand 12 v 3 at TC +2.');
       if(up===4 && tc<0  && b.a==='S') return dev('H','I18: hit 12 v 4 in a negative count.');
-      if(up===5 && tc<=-2 && b.a==='S') return dev('H','I18: hit 12 v 5 at TC −2.');
-      if(up===6 && tc<=-1 && b.a==='S') return dev('H','I18: hit 12 v 6 at TC −1.');
+      if(up===5 && tc< -2 && b.a==='S') return dev('H','I18: hit 12 v 5 below TC −2.');
+      if(up===6 && tc< -1 && b.a==='S') return dev('H','I18: hit 12 v 6 below TC −1.');
     }
     if(opts.canDouble && two){
       if(total===11 && up===11 && tc>=1 && b.a==='H') return dev('D','I18: double 11 v A at TC +1.');
