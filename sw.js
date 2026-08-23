@@ -1,5 +1,5 @@
 /* Mind The Count — offline service worker */
-const CACHE = 'mtc-v3';
+const CACHE = 'mtc-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,11 @@ const ASSETS = [
   './icons/icon-maskable-512.png',
   './icons/icon-180.png',
   './favicon.ico',
+  /* Fetched after the shell rather than with it: the reason these live outside
+     the app is that a first visit should not pay 4.5MB for a background bed and
+     a wider rotation of the same lines. allSettled already tolerates a miss. */
+  './media/ambience.js',
+  './media/clips-extra.js',
   './icons/favicon-16.png',
   './icons/favicon-32.png',
   './icons/favicon-48.png'
