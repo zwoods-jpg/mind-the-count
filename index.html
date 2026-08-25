@@ -1168,7 +1168,8 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
 /* ---------- settings / persistence ---------- */
-const DEFAULTS = { decks:6, h17:true, das:true, surrender:true, payout:1.5, coach:true, installAsked:false };
+const DEFAULTS = { decks:6, h17:true, das:true, surrender:true, payout:1.5, coach:true,
+                   installAsked:false, restoreOffered:false };
 /* Storage is not trusted to have the right SHAPE, only to parse. A save from
    an older version - or a partial write - can parse cleanly and still be
    missing whole sections, and the migration lines below dereference those
@@ -1180,7 +1181,12 @@ function reconcile(stored, shape){
   /* A number, string or boolean the player earned is kept whenever its type is
      the one expected. Returning the shape here instead would zero every counter
      in a save that is otherwise perfectly good. */
-  if(shape===null || typeof shape!=='object')
+  /* A null default means "nothing recorded yet". It carries no type to check
+     against - typeof null is 'object', so a stored number could never match it
+     and countdown.best was being wiped on every load. An absence is not a type:
+     keep whatever storage holds. */
+  if(shape===null) return stored===undefined ? null : stored;
+  if(typeof shape!=='object')
     return typeof stored===typeof shape ? stored : shape;
   if(Array.isArray(shape))
     return Array.isArray(stored) ? stored : shape;
@@ -1321,17 +1327,23 @@ function maybeAskInstall(){
       <h4>Why this matters</h4>
       <p>Right now ${what} live only in this browser tab. On an iPhone, iOS clears
       that after about a week of not visiting &mdash; and there is no way to get it back.
-      Adding the app to your home screen makes it permanent.</p>
-      ${KEEP.isIOS() ? `<ol>
-        <li>Tap the <b>Share</b> button in Safari&rsquo;s toolbar</li>
-        <li>Scroll down and choose <b>Add to Home Screen</b></li>
-        <li>Open it from there from now on</li>
-      </ol>` : `<button class="act primary" id="kpGo" style="width:100%">Add to home screen</button>`}
+      Adding the app to your home screen is the fix.</p>
+      ${KEEP.isIOS() ? `<p><b>One thing people get caught by:</b> Safari and the home-screen
+      app keep separate storage, so installing starts a <b>fresh copy</b> and your progress
+      does not come across on its own. Take the code first and it will.</p>
+      <ol>
+        <li>Copy your backup code &mdash; it is right here</li>
+        <li>Tap <b>Share</b> in Safari&rsquo;s toolbar, then <b>Add to Home Screen</b></li>
+        <li>Open it from the home screen and paste the code in</li>
+      </ol>
+      <textarea class="codebox" id="kpCode" readonly placeholder="generating&hellip;"></textarea>
+      <button class="act primary" id="kpCopy" style="width:100%;margin-top:8px">Copy my code</button>`
+      : `<button class="act primary" id="kpGo" style="width:100%">Add to home screen</button>`}
     </div>
     <p style="font-size:13px;color:var(--ivory-dim);margin:0 0 10px">
-      Rather not? Take a backup code instead &mdash; it restores everything on any device.</p>
+      A backup code restores everything on any device &mdash; worth keeping either way.</p>
     <div style="display:flex;gap:8px">
-      <button class="act quiet" id="kpBackup" style="flex:1">Get a backup code</button>
+      <button class="act quiet" id="kpBackup" style="flex:1">Open backup &amp; restore</button>
       <button class="act quiet" id="kpNo" style="flex:1">Not now</button>
     </div>
   </div>`;
@@ -1345,6 +1357,68 @@ function maybeAskInstall(){
     KEEP.clearPrompt(); pr.prompt(); await pr.userChoice.catch(()=>null); sc.remove();
   };
   sc.querySelector('#kpBackup').onclick = ()=>{ sc.remove(); openBackup(); };
+  const box=sc.querySelector('#kpCode');
+  if(box){
+    KEEP.makeCode().then(c=>{ box.value=c; })
+                   .catch(()=>{ box.value='Could not build a code on this browser.'; });
+    sc.querySelector('#kpCopy').onclick = ()=>copyText(box.value);
+  }
+}
+
+/* Clipboard with a selection fallback: the async API needs a secure context and
+   a user gesture, and neither is guaranteed inside a home-screen web app. */
+function copyText(t){
+  if(!t) return;
+  const done = ()=>{ if(typeof showToast==='function') showToast('Code copied.'); };
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(t).then(done).catch(()=>fallback());
+  } else fallback();
+  function fallback(){
+    try{
+      const ta=document.createElement('textarea'); ta.value=t;
+      ta.style.position='fixed'; ta.style.opacity='0';
+      document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove(); done();
+    }catch(e){ if(typeof showToast==='function') showToast('Select the code and copy it.'); }
+  }
+}
+
+/* The other half of the install story. hasState() was only ever read to gate
+   prompts ON; nothing watched for "installed and empty", which is the single
+   moment a player needs the restore path and the one place it was never
+   offered. Fires once, and never for someone who already has progress here. */
+function maybeOfferRestore(){
+  if(!KEEP.standalone()) return;      /* only inside the installed copy */
+  if(KEEP.hasState()) return;         /* they already have progress here */
+  if(S.restoreOffered) return;        /* asked once - never nag */
+  S.restoreOffered = true; saveAll();
+  const sc=document.createElement('div'); sc.className='scrim on';
+  sc.innerHTML=`<div class="modal" style="max-width:520px">
+    <h2>Played before?</h2>
+    <div class="keepcard">
+      <h4>This copy is starting empty</h4>
+      <p>That is expected, not lost work. An installed app keeps its own storage,
+      separate from the browser you played in &mdash; so progress does not follow
+      on its own. Your backup code brings all of it across.</p>
+      <p style="margin-bottom:0"><b>To get your code:</b> open the site in the same
+      browser you played in, then <b>Back up / restore</b>, and copy what it shows you.</p>
+    </div>
+    <textarea class="codebox" id="roIn" placeholder="paste your backup code here"></textarea>
+    <button class="act primary" id="roGo" style="width:100%;margin-top:10px">Restore my progress</button>
+    <div id="roMsg" style="font-size:13.5px;margin-top:10px"></div>
+    <button class="act quiet" id="roNew" style="width:100%;margin-top:12px">I&rsquo;m new here &mdash; start fresh</button>
+  </div>`;
+  document.body.appendChild(sc);
+  sc.querySelector('#roNew').onclick = ()=>sc.remove();
+  sc.addEventListener('click', e=>{ if(e.target===sc) sc.remove(); });
+  sc.querySelector('#roGo').onclick = async ()=>{
+    const msg=sc.querySelector('#roMsg');
+    try{
+      const n=await KEEP.restore(sc.querySelector('#roIn').value);
+      msg.innerHTML=`<b style="color:var(--good)">Restored ${n} saved items.</b> Reloading&hellip;`;
+      setTimeout(()=>location.reload(), 900);
+    }catch(e){ msg.innerHTML=`<b style="color:var(--red)">${String(e.message||e)}</b>`; }
+  };
 }
 
 function openBackup(){
@@ -4611,6 +4685,7 @@ document.addEventListener('click', e => {
 renderPlay(false);
 KEEP.noteVisit();
 KEEP.requestPersist();
+maybeOfferRestore();   /* installed but empty - offer the code before anything else */
 renderIntro();
 /* the intro's Proceed tap is also the gesture that unlocks audio for the whole session */
 /* The intro pitched a stranger every single time. Someone twelve stages in,
